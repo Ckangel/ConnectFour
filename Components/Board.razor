@@ -1,0 +1,251 @@
+﻿@page "/"
+@inject GameState State
+@inject IJSRuntime JS
+
+<PageTitle>Connect Four</PageTitle>
+
+<nav>
+    @for (int i = 0; i < 7; i++)
+    {
+        int column = i;
+
+        <span style="cursor:pointer"
+              @onclick="() => OnColumnClick(column)">
+            🔽
+        </span>
+    }
+</nav>
+
+<article>
+    @if (!string.IsNullOrEmpty(winnerMessage))
+    {
+        <b>@winnerMessage</b>
+    }
+
+    <button @onclick="Reset">Reset</button>
+
+    <br />
+
+    @if (aiThinking)
+    {
+        <span>Turn: Player @displayTurn (AI thinking…)</span>
+    }
+    else
+    {
+        <span>Turn: Player @displayTurn</span>
+    }
+</article>
+
+<div class="board">
+    @for (int row = 5; row >= 0; row--)
+    {
+        for (int col = 0; col < 7; col++)
+        {
+            <span class="container">
+                <span></span>
+            </span>
+        }
+    }
+
+    @foreach (var piece in pieces)
+    {
+        var y = piece.Row * 4;
+        var style = $"--y:{y}em;";
+        var winClass = piece.IsWinner ? " winner" : "";
+
+        <span @key="piece.Id"
+              class="@($"{piece.PlayerClass} col{piece.Col}{winClass}")"
+              style="@style">
+        </span>
+    }
+</div>
+
+<section style="margin-top:1em;">
+    <h4>Move History</h4>
+
+    @if (moveHistory.Count == 0)
+    {
+        <em>No moves yet</em>
+    }
+    else
+    {
+        <ol>
+            @foreach (var m in moveHistory)
+            {
+                <li>
+                    Player @m.Player @(m.IsAi ? "(AI)" : "") → Column @m.Column
+                </li>
+            }
+        </ol>
+    }
+</section>
+
+@code {
+
+    // =========================
+    // STATE
+    // =========================
+    List<Piece> pieces = new();
+    List<MoveRecord> moveHistory = new();
+
+    string winnerMessage = "";
+
+    bool aiEnabled = true;
+    int aiPlayer = 2;
+
+    int displayTurn = 1;
+    bool aiThinking = false;
+
+    // =========================
+    // CLICK HANDLER
+    // =========================
+    async Task OnColumnClick(int column)
+    {
+        if (aiThinking)
+            return;
+
+        await Play(column);
+    }
+
+    // =========================
+    // GAME PLAY
+    // =========================
+    async Task Play(int column)
+    {
+        if (State.CheckForWin() != GameState.WinState.No_Winner)
+            return;
+
+        var move = State.PlayPiece(column);
+
+        // Sound
+        await PlaySound("sounds/drop.wav");
+
+        displayTurn = State.PlayerTurn;
+
+        pieces.Add(new Piece
+        {
+            Index = move.index,
+            Row = move.row,
+            Col = move.index % 7,
+            PlayerClass = move.player == 1 ? "player1" : "player2"
+        });
+
+        moveHistory.Add(new MoveRecord
+        {
+            MoveNumber = moveHistory.Count + 1,
+            Player = move.player,
+            Column = column + 1,
+            IsAi = aiEnabled && move.player == aiPlayer
+        });
+
+        // ✅ WIN CHECK (FIXED)
+        var result = State.CheckForWin();
+
+        if (result != GameState.WinState.No_Winner)
+        {
+            if (State.WinningLine != null)
+            {
+                foreach (var p in pieces)
+                {
+                    if (State.WinningLine.Contains(p.Index))
+                        p.IsWinner = true;
+                }
+            }
+
+            winnerMessage = $"Player {State.WinningPlayer} Wins!";
+            await PlaySound("sounds/win.wav");
+
+            StateHasChanged();
+            return;
+        }
+
+        // ✅ AI TURN (FIXED)
+        if (aiEnabled && State.PlayerTurn == aiPlayer)
+        {
+            aiThinking = true;
+            displayTurn = aiPlayer;
+
+            StateHasChanged();   // ✅ show "thinking"
+
+            await Task.Delay(2000);
+
+            aiThinking = false;
+
+            int aiMove = GetAiMove();
+
+            if (aiMove >= 0 && State.TheBoard[aiMove] == 0)
+                await Play(aiMove);
+        }
+    }
+
+    // =========================
+    // AI LOGIC
+    // =========================
+    int GetAiMove()
+    {
+        int opponent = aiPlayer == 1 ? 2 : 1;
+
+        for (int c = 0; c < 7; c++)
+            if (State.WouldWin(c, aiPlayer))
+                return c;
+
+        for (int c = 0; c < 7; c++)
+            if (State.WouldWin(c, opponent))
+                return c;
+
+        if (State.TheBoard[3] == 0)
+            return 3;
+
+        var valid = Enumerable.Range(0, 7)
+            .Where(c => State.TheBoard[c] == 0)
+            .ToList();
+
+        return valid.Count > 0 ? valid[new Random().Next(valid.Count)] : -1;
+    }
+
+    // =========================
+    // RESET
+    // =========================
+    void Reset()
+    {
+        State.ResetBoard();
+        pieces.Clear();
+        moveHistory.Clear();
+        winnerMessage = "";
+        displayTurn = 1;
+        aiThinking = false;
+    }
+
+    // =========================
+    // SOUND (JS)
+    // =========================
+    async Task PlaySound(string path)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("playSound", path);
+        }
+        catch { }
+    }
+
+    // =========================
+    // MODELS
+    // =========================
+    class Piece
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+        public int Index { get; set; }
+        public int Row { get; set; }
+        public int Col { get; set; }
+        public string PlayerClass { get; set; } = "";
+        public bool IsWinner { get; set; }
+    }
+
+    class MoveRecord
+    {
+        public int MoveNumber { get; set; }
+        public int Player { get; set; }
+        public int Column { get; set; }
+        public bool IsAi { get; set; }
+    }
+}
